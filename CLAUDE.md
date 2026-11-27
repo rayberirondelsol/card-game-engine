@@ -264,6 +264,12 @@ nicht), die Regeln fürs Schreiben und die Fallen, die schon zugeschlagen haben.
 - **`table_assets` werden quadratisch gespeichert** (`width == height`), der
   Client rendert aber mit `object-fit: contain` — nicht-quadratische Bilder
   werden also nicht verzerrt, sondern eingepasst.
+- **Würfel in Zonen (Zweig `dice-zone-snap`):** ein Würfel (`dice`, `customDice`, `hitDice`) rastet nur in eine Zone ein
+  und zählt nur dort mit, die **`die` ausdrücklich in `accepts` nennt** — leeres oder fehlendes `accepts` heißt für Karten
+  und Plättchen „alles“, **für Würfel „nichts“** (`zoneAccepts` in `shared/zoneGeometry.js`; deshalb ändert sich in
+  Spielen ohne solche Zone nichts). `snapDie`/`dieDockSize`/`occupantLists` liegen dort, der Tisch ruft sie in
+  `handleObjDragEnd`; ein Würfel in so einer Zone wird als kompaktes, zoomgerechtes `DockedDie` gezeichnet (Würfeln:
+  Doppelklick, Kontextmenü „Roll“, kleiner Knopf bei Hover/Berührung). Schritte, die Würfel bewegen oder werfen, gibt es nicht.
 - **Der TTS-Import** (`server/src/routes/tts-import.js`) liest Tabletop-Simulator-
   Speicherstände und Workshop-Mods. Er kennt Decks, Tokens, Tiles, Figurinen,
   Boards und Würfel — **keine `Custom_Model`** (3D-Meshes) und keine PDFs.

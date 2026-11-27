@@ -10,7 +10,8 @@ import ZoneOverlay from '../components/ZoneOverlay';
 import ZoneEditor from '../components/ZoneEditor';
 import GridOverlay from '../components/GridOverlay';
 import GridEditor from '../components/GridEditor';
-import { zoneAt, zoneContains, zoneRejects, countInZone, zoneShownInPlay, cardTint } from '../../../shared/zoneGeometry.js';
+import { zoneAt, zoneContains, zoneRejects, countInZone, zoneShownInPlay, cardTint, zoneTakesDice, snapDie, dieDockSize } from '../../../shared/zoneGeometry.js';
+import DockedDie from '../components/DockedDie.jsx';
 import { resolveGrids, snapInto, placeOnGrids, gridAddress, offGrid, rotatePlacement, fieldAt, fieldArea } from '../../../shared/gridGeometry.js';
 import SetupSequenceEditor from '../components/SetupSequenceEditor';
 import { assetPools, assetNames } from '../utils/sequenceSteps.js';
@@ -648,6 +649,21 @@ export default function GameTable({ room = null }) {
   // (50 x 50) belegen dasselbe eine Feld; dass das Plaettchen ein paar Punkte
   // kleiner eingescannt ist, hat es bisher ueber die Figur gelegt. Nur Token:
   // Karten und Bedienwidgets stehen auf keinem Feld.
+  // Dice that rest in a zone which takes dice (`accepts: ['die']`) are drawn as a compact face at the
+  // size of the box (table-scaled, see DockedDie); id -> edge length. No such zone, no entries: every
+  // die at every existing game keeps the floating widget it always had.
+  const dockSize = useMemo(() => {
+    const m = new Map();
+    const diceZones = tableZones.filter(zoneTakesDice);
+    if (!diceZones.length) return m;
+    for (const d of [...dice, ...customDiceOnTable, ...hitDice]) {
+      const z = zoneAt(diceZones, d.x, d.y);
+      if (z) m.set(d.id, dieDockSize(z));
+    }
+    return m;
+  }, [tableZones, dice, customDiceOnTable, hitDice]);
+  const [selectedDieId, setSelectedDieId] = useState(null);
+  const dockBox = (id, box) => (dockSize.has(id) ? { width: dockSize.get(id), height: dockSize.get(id) } : box);
   const layerZ = useMemo(() => tableLayers([
     ...tokens.map(t => ({ key: `token:${t.id}`, width: t.width, height: t.height, size: t.size, area: tokenFieldArea(t) })),
     ...[...tableCards]
@@ -659,10 +675,10 @@ export default function GameTable({ room = null }) {
     ...counters.map(c => ({ key: `counter:${c.id}`, ...WIDGET_BOX.counter })),
     ...notes.map(n => ({ key: `note:${n.id}`, ...WIDGET_BOX.note })),
     ...textFields.map(tf => ({ key: `textField:${tf.id}`, ...WIDGET_BOX.textField })),
-    ...customDiceOnTable.map(d => ({ key: `customDie:${d.id}`, ...WIDGET_BOX.customDie })),
-    ...hitDice.map(d => ({ key: `hitDie:${d.id}`, ...WIDGET_BOX.hitDie })),
-    ...dice.map(d => ({ key: `die:${d.id}`, ...WIDGET_BOX.die })),
-  ]), [tokens, tableCards, counters, notes, textFields, customDiceOnTable, hitDice, dice, tableGrids]);
+    ...customDiceOnTable.map(d => ({ key: `customDie:${d.id}`, ...dockBox(d.id, WIDGET_BOX.customDie) })),
+    ...hitDice.map(d => ({ key: `hitDie:${d.id}`, ...dockBox(d.id, WIDGET_BOX.hitDie) })),
+    ...dice.map(d => ({ key: `die:${d.id}`, ...dockBox(d.id, WIDGET_BOX.die) })),
+  ]), [tokens, tableCards, counters, notes, textFields, customDiceOnTable, hitDice, dice, tableGrids, dockSize]);
   const [gridHighlight, setGridHighlight] = useState(null); // {x, y} of grid highlight position
   const [stackDropTarget, setStackDropTarget] = useState(null); // stackId of stack being targeted for drop
   // M10.9/U7: die **lose** Karte, auf der die gezogene liegenbleibt, wenn man
@@ -2498,9 +2514,9 @@ export default function GameTable({ room = null }) {
     // ihn fuer Bild und Treffer - zwei Zahlen waeren zwei Antworten (M6).
     const dieScale = widgetScale(zoomDisplay / 100);
     const grown = (box) => ({ width: box.width * dieScale, height: box.height * dieScale });
-    customDiceOnTable.forEach(d => add('customDie', d, grown(WIDGET_BOX.customDie)));
-    hitDice.forEach(d => add('hitDie', d, grown(WIDGET_BOX.hitDie)));
-    dice.forEach(d => add('die', d, grown(WIDGET_BOX.die)));
+    customDiceOnTable.forEach(d => add('customDie', d, dockBox(d.id, grown(WIDGET_BOX.customDie))));
+    hitDice.forEach(d => add('hitDie', d, dockBox(d.id, grown(WIDGET_BOX.hitDie))));
+    dice.forEach(d => add('die', d, dockBox(d.id, grown(WIDGET_BOX.die))));
 
     // M19.1/BK: dasselbe Feldmass wie beim Zug daneben - unter der Leiste darf
     // nicht etwas anderes greifen als neben ihr.
@@ -2731,6 +2747,20 @@ export default function GameTable({ room = null }) {
         movedToken = { ...token, ...moved };
       }
     }
+    // A die dropped on a zone that takes dice snaps to the nearest free place, like a token (the
+    // zone must list `die` in `accepts`; shared/zoneGeometry.js `snapDie`). Its value stays.
+    let movedDie = null;
+    if (draggingObj && ['die', 'customDie', 'hitDie'].includes(draggingObj.type)) {
+      const d = (objLists[draggingObj.type] || []).find(o => o.id === draggingObj.id);
+      if (d) {
+        const others = [...tableCards, ...tokens, ...dice, ...customDiceOnTable, ...hitDice].filter(o => o !== d);
+        const hit = snapDie(tableZones, d, others);
+        if (hit.snapped) {
+          movedDie = { x: hit.x, y: hit.y };
+          objSetters[draggingObj.type]?.(prev => moveObject(prev, d.id, hit.x, hit.y));
+        }
+      }
+    }
     if (room && draggingObj) {
       const { id: objId, type: objType } = draggingObj;
       if (objType === 'counter') {
@@ -2738,10 +2768,10 @@ export default function GameTable({ room = null }) {
         if (obj) room.sendAction({ type: 'counter_move', counter_id: objId, x: obj.x, y: obj.y });
       } else if (objType === 'die') {
         const obj = dice.find(d => d.id === objId);
-        if (obj) room.sendAction({ type: 'die_move', die_id: objId, x: obj.x, y: obj.y });
+        if (obj) room.sendAction({ type: 'die_move', die_id: objId, x: movedDie?.x ?? obj.x, y: movedDie?.y ?? obj.y });
       } else if (objType === 'customDie') {
         const obj = customDiceOnTable.find(d => d.id === objId);
-        if (obj) room.sendAction({ type: 'custom_die_move', die_id: objId, x: obj.x, y: obj.y });
+        if (obj) room.sendAction({ type: 'custom_die_move', die_id: objId, x: movedDie?.x ?? obj.x, y: movedDie?.y ?? obj.y });
       } else if (objType === 'note') {
         const obj = notes.find(n => n.id === objId);
         if (obj) room.sendAction({ type: 'note_move', note_id: objId, x: obj.x, y: obj.y });
@@ -5706,7 +5736,29 @@ export default function GameTable({ room = null }) {
       ))}
 
       {/* Floating Dice Widgets */}
-      {dice.map(die => (
+      {/* Docked dice: compact, table-scaled, see DockedDie */}
+      {[
+        ...dice.filter(d => dockSize.has(d.id)).map(d => ['die', d, rollDie, 'die']),
+        ...customDiceOnTable.filter(d => dockSize.has(d.id)).map(d => ['customDie', d, rollCustomDie, 'custom-die']),
+        ...hitDice.filter(d => dockSize.has(d.id)).map(d => ['hitDie', d, rollHitDie, 'hit-die']),
+      ].map(([kind, d, roll, prefix]) => (
+        <DockedDie
+          key={`docked:${kind}:${d.id}`}
+          kind={kind}
+          die={d}
+          size={dockSize.get(d.id)}
+          zIndex={layerZ(`${kind}:${d.id}`)}
+          dragging={draggingObj?.id === d.id}
+          selected={selectedDieId === d.id}
+          controlScale={widgetScale(zoomDisplay / 100)}
+          testIdPrefix={prefix}
+          onPointerDown={(e) => { setSelectedDieId(d.id); handleObjDragStart(e, kind, d.id); }}
+          onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); setContextMenu({ x: e.clientX, y: e.clientY, objType: kind, objId: d.id, cardTableId: null, stackId: null }); }}
+          onRoll={() => roll(d.id)}
+        />
+      ))}
+
+      {dice.filter(d => !dockSize.has(d.id)).map(die => (
         <div
           key={die.id}
           data-testid={`die-${die.id}`}
@@ -5764,7 +5816,7 @@ export default function GameTable({ room = null }) {
       ))}
 
       {/* Floating Custom Dice Widgets */}
-      {customDiceOnTable.map(die => (
+      {customDiceOnTable.filter(d => !dockSize.has(d.id)).map(die => (
         <div
           key={die.id}
           data-testid={`custom-die-${die.id}`}
@@ -5811,7 +5863,7 @@ export default function GameTable({ room = null }) {
       ))}
 
       {/* Floating Hit Dice Widgets */}
-      {hitDice.map(die => {
+      {hitDice.filter(d => !dockSize.has(d.id)).map(die => {
         const hitDieColors = {
           yellow: { bg: 'rgba(202,138,4,0.92)', border: '#fbbf24', text: '#fff', label: 'Yellow' },
           green:  { bg: 'rgba(22,101,52,0.92)',  border: '#4ade80', text: '#fff', label: 'Green' },
@@ -8480,6 +8532,19 @@ export default function GameTable({ room = null }) {
                     return obj?.locked ? '\u{1F513} Unlock' : '\u{1F512} Lock';
                   })()}
                 </button>
+                {['die', 'customDie', 'hitDie'].includes(contextMenu.objType) && (
+                  <button
+                    onClick={() => {
+                      const id = contextMenu.objId;
+                      ({ die: rollDie, customDie: rollCustomDie, hitDie: rollHitDie })[contextMenu.objType](id);
+                      setContextMenu(null);
+                    }}
+                    data-testid="context-roll-die"
+                    className="w-full px-4 py-2 text-left text-sm text-slate-300 hover:bg-slate-700 hover:text-white transition-colors"
+                  >
+                    Roll
+                  </button>
+                )}
                 {contextMenu.objType === 'token' && (() => {
                   // Nur Bild-Token mit Rueckseite bekommen den Eintrag (Spec M3d):
                   // geometrische Token haben keine Seiten, und ein Knopf, der
