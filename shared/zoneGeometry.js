@@ -289,11 +289,78 @@ export function cardTint(zones, card) {
   return ZONE_COLOR_HEX[zone.color] || null;
 }
 
-/** `card` | `asset` | `die`. No list (or an empty one) is no restriction. */
+/**
+ * `card` | `asset` | `die`. No list (or an empty one) is no restriction **for cards and assets**.
+ *
+ * **Dice are the exception: a zone takes a die only if it names `die` explicitly.** Dice never
+ * snapped to or counted in a zone before, and every zone of an existing game lists `card`, `asset` or
+ * nothing - "nothing" must not suddenly mean "dice too", or `capacity`, `require_zone` and the drop
+ * behaviour of a running game would change. A dice box is made by writing `accepts: ['die']`.
+ */
 export function zoneAccepts(zone, kind) {
   const list = zone?.accepts;
+  if (kind === 'die') return Array.isArray(list) && list.includes('die');
   if (!Array.isArray(list) || list.length === 0) return true;
   return list.includes(kind);
+}
+
+/** Does this zone name `die` in `accepts`? (The only zones dice snap to and are counted in.) */
+export const zoneTakesDice = (zone) => zoneAccepts(zone, 'die');
+
+/** The three kinds of dice at the table, in the order `getGameState` writes them. */
+export const DICE_KEYS = ['dice', 'customDice', 'hitDice'];
+
+/**
+ * The object lists a zone counts and snaps against: cards and tokens always, **dice only if the zone
+ * takes dice**. One answer for the executor (`occupancy`, `zoneRoom`) and the table (drop handlers).
+ */
+export function occupantLists(zone, state) {
+  const lists = [state?.cards, state?.tokens];
+  if (zoneTakesDice(zone)) for (const k of DICE_KEYS) lists.push(state?.[k]);
+  return lists;
+}
+
+/** The objects (cards, tokens and - for dice zones - dice) that lie in the zone. */
+export function zoneOccupants(zone, state) {
+  return objectsInZone(zone, ...occupantLists(zone, state));
+}
+
+/**
+ * Where a die dropped at (die.x, die.y) comes to rest: `{ x, y, snapped, zone }`.
+ *
+ * Only a zone that takes dice, snaps and has places claims the drop (the last such zone under the
+ * point wins, like `zoneAt`). `others` are all other objects at the table (cards, tokens, other dice)
+ * - the ones on a place keep it taken, so a die goes to the nearest FREE place exactly like a token.
+ * Nothing about the die itself changes: value / face stay with the caller.
+ */
+export function snapDie(zones, die, others = []) {
+  const stay = { x: die.x, y: die.y, snapped: false, zone: null };
+  const zone = zoneAt((Array.isArray(zones) ? zones : []).filter(zoneTakesDice), die.x, die.y);
+  if (!zone?.snap || !zoneSlots(zone)?.length) return stay;
+  const taken = others.filter(o => o && o !== die && zoneContains(zone, o.x, o.y));
+  const p = snapPoint(zone, die.x, die.y, taken);
+  return { x: p.x, y: p.y, snapped: true, zone };
+}
+
+/**
+ * Edge length (table pixels) of a die that rests in this zone: the smaller side of the zone box, but
+ * never more than the gap between two of its places, minus a margin - so neighbouring dice never
+ * overlap. Clamped to 24 ... 96. A zone without places is measured by its box alone.
+ */
+export const DIE_DOCK_MIN = 24;
+export const DIE_DOCK_MAX = 96;
+export function dieDockSize(zone) {
+  const b = box(zone);
+  let limit = Math.min(b.w, b.h);
+  const slots = zoneSlots(zone);
+  if (slots && slots.length > 1) {
+    let gap = Infinity;
+    for (let i = 0; i < slots.length; i++) for (let j = i + 1; j < slots.length; j++) {
+      gap = Math.min(gap, Math.hypot(slots[i].x - slots[j].x, slots[i].y - slots[j].y));
+    }
+    limit = Math.min(limit, gap);
+  }
+  return Math.max(DIE_DOCK_MIN, Math.min(DIE_DOCK_MAX, Math.round(limit - 10)));
 }
 
 /**

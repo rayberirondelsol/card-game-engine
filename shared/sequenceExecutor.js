@@ -22,7 +22,7 @@
  *                                        rng: () => [0,1) }
  * @returns {object} – new (deep-cloned) game state with all steps applied
  */
-import { zoneSlots, zoneSlotFor, zoneSlotNumbered, zoneSlotNumberAt, zoneCenter, zoneRejects, zoneCapacity, zoneContains, countInZone, objectsInZone, freeSlots, stackPoint } from './zoneGeometry.js';
+import { zoneSlots, zoneSlotFor, zoneSlotNumbered, zoneSlotNumberAt, zoneCenter, zoneRejects, zoneCapacity, zoneContains, countInZone, objectsInZone, freeSlots, stackPoint, occupantLists } from './zoneGeometry.js';
 import { resolveZones, anchorBoxes } from './anchoring.js';
 import { resolveGrids, cellAt, cellRange, rangeLabel, rangeBox, rangeCenter } from './gridGeometry.js';
 import { assetToken, assetFace, assetSize, rotationOf } from './assetToken.js';
@@ -473,7 +473,8 @@ const zoneSlot = zoneSlotFor;
 
 /** How many objects already sit in the zone – the number capacity is measured against. */
 function occupancy(state, zone) {
-  return countInZone(zone, state.cards, state.tokens);
+  // Dice count only in a zone that names `die` in `accepts` (occupantLists): every other zone counts as before.
+  return countInZone(zone, ...occupantLists(zone, state));
 }
 
 /**
@@ -638,7 +639,7 @@ function zoneRoom(state, targetZones, kind) {
     // Eine fremde Karte im Rechteck machte daraus einen Versatz, und der
     // Klammergriff `Math.min(start + i, slots.length - 1)` legte die
     // ueberzaehligen Karten deckungsgleich auf den letzten Platz.
-    spots.set(zone, freeSlots(zone, state.cards, state.tokens));
+    spots.set(zone, freeSlots(zone, ...occupantLists(zone, state)));
   }
   return { usable, free, occupied, spots, problems };
 }

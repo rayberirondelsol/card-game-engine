@@ -101,11 +101,15 @@ test('zoneAt finds the zone under a point and returns null outside every zone', 
 
 // ── accepts ──────────────────────────────────────────────────────────────────
 
-test('a zone without accepts takes everything – exactly as before', () => {
+test('a zone without accepts takes every card and asset – exactly as before', () => {
   const z = { ...BOX };
-  for (const kind of ['card', 'asset', 'die']) {
+  for (const kind of ['card', 'asset']) {
     assert.equal(zoneAccepts(z, kind), true);
   }
+  // Dice are the one exception (branch dice-zone-snap): they never snapped to or counted in a zone
+  // and no zone of an existing game names 'die', so a die needs an explicit `accepts: ['die']`.
+  // Nothing consulted `zoneAccepts(…, 'die')` before, so no existing behaviour changes (die-zone.test.js).
+  assert.equal(zoneAccepts(z, 'die'), false);
   assert.equal(zoneAccepts({ ...BOX, accepts: [] }, 'card'), true, 'an empty list is no restriction');
 });
 
